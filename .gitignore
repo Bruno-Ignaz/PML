@@ -16,3 +16,4 @@ __pycache__/
 /output0.1norm
 /output0.2norm
 run_all.py
+/data
