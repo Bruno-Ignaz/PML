@@ -289,8 +289,11 @@ def frechet_distance(
 ) -> float:
     """Frechet distance between two Gaussians fitted to features."""
     diff = mu_g - mu_r
-    covmean = _sqrtm_psd(sigma_g @ sigma_r)
-    return float(diff @ diff + np.trace(sigma_g + sigma_r - 2.0 * covmean))
+    # sigma_g @ sigma_r is not symmetric; tr sqrt(sigma_g sigma_r) = tr sqrt(R sigma_g R) with R = sqrt(sigma_r)
+    eigenvalues, eigenvectors = np.linalg.eigh(sigma_r)
+    root = (eigenvectors * np.sqrt(np.clip(eigenvalues, 0, None))) @ eigenvectors.T
+    trace_covmean = np.sqrt(np.clip(np.linalg.eigvalsh(root @ sigma_g @ root), 0, None)).sum()
+    return float(diff @ diff + np.trace(sigma_g) + np.trace(sigma_r) - 2.0 * trace_covmean)
 
 
 def compute_fid(
