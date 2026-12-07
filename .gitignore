@@ -13,3 +13,6 @@ __pycache__/
 /results
 /results
 /output0.05norm
+/output0.1norm
+/output0.2norm
+run_all.py
