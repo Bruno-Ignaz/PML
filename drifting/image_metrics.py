@@ -249,36 +249,29 @@ def _stats_from_features(feats: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
     return mu, sigma
 
 
-def _sqrtm_psd(A: np.ndarray, num_iters: int = 50) -> np.ndarray:
-    """Stable matrix square root via scipy, falling back to Newton-Schulz."""
-    if _HAS_SCIPY:
-        A = A.astype(np.float64)
-        # Numerical symmetrization and a small PSD correction for round-off.
-        A = (A + A.T) / 2.0
-        try:
-            res = _scipy_sqrtm(A)
-            if np.iscomplexobj(res):
-                # If the imaginary part is negligible, keep the real part.
-                if np.max(np.abs(res.imag)) > 1e-6:
-                    raise RuntimeError("sqrtm returned a non-negligible imaginary part.")
-                res = res.real
-            return res
-        except Exception:
-            pass
-    # Fallback: Newton-Schulz
+def _sqrtm_psd(A: np.ndarray, eps: float = 1e-6) -> np.ndarray:
+    """Stable matrix square root via scipy with diagonal offset fallback."""
     A = A.astype(np.float64)
-    d = A.shape[0]
-    norm = np.linalg.norm(A, ord="fro")
-    if norm == 0:
-        return np.zeros_like(A)
-    Y = A / norm
-    I = np.eye(d)
-    Z = np.eye(d)
-    for _ in range(num_iters):
-        T = 0.5 * (3.0 * I - Z @ Y)
-        Y = Y @ T
-        Z = T @ Z
-    return Y * math.sqrt(norm)
+    A = 0.5 * (A + A.T)
+
+    if _HAS_SCIPY:
+        res, _ = _scipy_sqrtm(A, disp=False)
+        if not np.isfinite(res).all():
+            offset = np.eye(A.shape[0], dtype=np.float64) * eps
+            res, _ = _scipy_sqrtm(A + offset, disp=False)
+        if np.iscomplexobj(res):
+            if np.max(np.abs(res.imag)) > 1e-3:
+                # Fall through to eigendecomposition if imaginary part is large
+                pass
+            else:
+                return res.real
+        else:
+            return res
+
+    # Fallback: symmetric eigendecomposition (clamps tiny negative round-off eigenvalues)
+    eigvals, eigvecs = np.linalg.eigh(A)
+    eigvals = np.clip(eigvals, 0.0, None)
+    return (eigvecs * np.sqrt(eigvals)) @ eigvecs.T
 
 
 def frechet_distance(
