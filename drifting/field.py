@@ -41,6 +41,30 @@ def compute_field(generated, real, temperature, attraction_scale=1.0, repulsion_
     return attraction_scale * attraction - repulsion_scale * repulsion
 
 
+@torch.no_grad()
+def drift_from_distances(dist_pos, dist_neg, pos, neg, temperature, mask_self):
+    count = dist_pos.shape[-1]
+    logits = torch.cat([dist_pos, dist_neg], dim=-1).div_(-temperature)
+    if mask_self:
+        logits[..., count:].diagonal(dim1=-2, dim2=-1).fill_(float('-inf'))
+
+    log_rows = logits.logsumexp(dim=-1, keepdim=True)
+    log_columns = logits.logsumexp(dim=-2, keepdim=True)
+    weights = logits.sub_(0.5 * (log_rows + log_columns)).exp_()
+    positive_weights, negative_weights = weights.split([count, weights.shape[-1] - count], dim=-1)
+
+    positive_total = positive_weights.sum(dim=-1, keepdim=True)
+    negative_total = negative_weights.sum(dim=-1, keepdim=True)
+    return negative_total * (positive_weights @ pos) - positive_total * (negative_weights @ neg)
+
+
+@torch.no_grad()
+def drift_field(x, pos, temperature, neg=None):
+    mask_self = neg is None
+    neg = x if mask_self else neg
+    return drift_from_distances(torch.cdist(x, pos), torch.cdist(x, neg), pos, neg, temperature, mask_self)
+
+
 def compute_loss(generated, real, temperature, attraction_scale=1.0, repulsion_scale=1.0):
     """Train generated points toward their detached, drifted positions."""
     drift = compute_field(generated, real, temperature, attraction_scale, repulsion_scale)
