@@ -1,0 +1,46 @@
+Bootstrap: docker
+From: nvidia/cuda:11.0.3-devel-ubuntu20.04
+
+%post
+    export DEBIAN_FRONTEND=noninteractive
+
+    # 1. Install build dependencies and gcc-9
+    apt-get update -y
+    apt-get install -y \
+        gcc-9 g++-9 make \
+        build-essential zlib1g-dev libncurses5-dev libgdbm-dev \
+        libnss3-dev libssl-dev libreadline-dev libffi-dev \
+        wget git
+
+    update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-9 100
+    update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-9 100
+
+    # 2. Download and compile Python 3.7 (use altinstall to avoid overwriting system python3)
+    cd /tmp
+    wget https://www.python.org/ftp/python/3.7.17/Python-3.7.17.tgz
+    tar -xzf Python-3.7.17.tgz
+    cd Python-3.7.17
+    ./configure --enable-optimizations --enable-shared
+    make -j$(nproc)
+    make altinstall
+
+    # 3. Set up shared library path (required for --enable-shared)
+    echo "/usr/local/lib" >> /etc/ld.so.conf.d/python37.conf
+    ldconfig
+
+    # 4. Use python3.7 from source for subsequent pip installs
+    /usr/local/bin/python3.7 -m pip install --upgrade pip
+
+    /usr/local/bin/python3.7 -m pip install \
+        torch==1.7.1+cu110 \
+        torchvision==0.8.2+cu110 \
+        torchaudio==0.7.2 \
+        -f https://download.pytorch.org/whl/cu110/torch_stable.html
+
+    /usr/local/bin/python3.7 -m pip install \
+        click requests tqdm pyspng ninja \
+        imageio-ffmpeg==0.4.3 scipy psutil \
+        scikit-learn scikit-image
+
+%runscript
+    exec /usr/local/bin/python3.7 "$@"
