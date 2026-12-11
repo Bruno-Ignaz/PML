@@ -95,3 +95,5 @@ if __name__ == '__main__':
             callbacks=[checkpoint_cb],
         )
         trainer.fit(model, train_loader, test_loader)
+
+
