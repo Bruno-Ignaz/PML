@@ -1,4 +1,3 @@
-from math import exp
 import torch
 from drifting import Model, loss
 from transformers import AutoModel
