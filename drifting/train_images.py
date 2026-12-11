@@ -56,7 +56,9 @@ class ImageConfig:
     # Logging, eval and hw settings
     log_every: int = 50
     eval_every: int = 2_000
-    eval_samples: int = 10_000
+    eval_samples: int = 10_000  # with 50_000 the first 10k also give the 10k FID
+    fid_detector: str = ''  # path to inception-2015-12-05.pt: adds the reference FID next to torchvision's
+    keep_eval_weights: bool = False  # save the EMA weights at every evaluation in weights/
     checkpoint_every: int = 1_000
     seed: int = 0
     data_root: str = 'data'
@@ -97,7 +99,8 @@ def train(c: ImageConfig, out, resume=False):
         decay = 1.0 if c.decay_steps == 0 else min(1.0, max(0.0, 1 - (s - c.decay_start) / c.decay_steps))
         return min(1.0, (s + 1) / c.warmup) * decay
     schedule = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_factor)
-    evaluator = Evaluator(images, device, cache=Path(c.data_root) / 'cifar10_train_inception.npz')
+    evaluator = Evaluator(images, device, cache=Path(c.data_root) / 'cifar10_train_inception.npz',
+                          standard=c.fid_detector or None)
 
     step = 0
     if resuming:
@@ -134,11 +137,16 @@ def train(c: ImageConfig, out, resume=False):
     def evaluate():
         samples, _ = generate(ema, c.eval_samples, device, seed=c.seed)
         metrics = {'step': step, **evaluator(samples)}
+        if c.keep_eval_weights:
+            (out / 'weights').mkdir(exist_ok=True)
+            torch.save({'ema': ema.state_dict(), 'step': step, 'config': asdict(c), 'generator': generator_args},
+                       out / 'weights' / f'ema_step_{step:06d}.pt')
         grid, _ = generate(ema, 100, device, seed=1234)
         save_image(grid.float() / 255, out / 'samples' / f'step_{step:06d}.png', nrow=10)
         with open(out / 'eval.jsonl', 'a') as file:
             file.write(json.dumps(metrics) + '\n')
-        print(f"step {step}: FID {metrics['fid']:.2f}, KID {metrics['kid']:.4f}", flush=True)
+        extra = ''.join(f", {k} {metrics[k]:.2f}" for k in ('fid_10k', 'fid_standard', 'fid_standard_10k') if k in metrics)
+        print(f"step {step}: FID {metrics['fid']:.2f}, KID {metrics['kid']:.4f}{extra}", flush=True)
 
     classes = torch.arange(10, device=device)
     labels_step = classes.repeat_interleave(c.gen_per_class)
