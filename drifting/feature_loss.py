@@ -63,7 +63,8 @@ class FeatureDriftLoss(nn.Module):
     def __init__(self, encoder=None, temperatures=(0.02, 0.05, 0.2), patch_sizes=(2, 4), pixel_term=True,
                  kernel_norm='xy', sinkhorn_iterations=5, attraction_scale=1.0, repulsion_scale=1.0):
         super().__init__()
-        self.encoder = encoder
+        encoders = [] if encoder is None else list(encoder) if isinstance(encoder, (list, tuple)) else [encoder]
+        self.encoders = nn.ModuleList(encoders)
         self.temperatures = tuple(temperatures)
         self.patch_sizes = tuple(patch_sizes)
         self.pixel_term = pixel_term
@@ -74,10 +75,12 @@ class FeatureDriftLoss(nn.Module):
         groups = {}
         if self.pixel_term:
             groups['pixel'] = _full(images).flatten(1).unsqueeze(1)
-        if self.encoder is not None:
+        if len(self.encoders):
             groups['x2'] = _full(images).pow(2).mean(dim=(2, 3)).unsqueeze(1)
-            for i, fmap in enumerate(self.encoder(images)):
-                groups.update(feature_groups(_full(fmap), f's{i}', self.patch_sizes))
+        for k, encoder in enumerate(self.encoders):
+            prefix = '' if k == 0 else f'e{k}'
+            for i, fmap in enumerate(encoder(images)):
+                groups.update(feature_groups(_full(fmap), f'{prefix}s{i}', self.patch_sizes))
         return groups
 
     def forward(self, generated, positive):
