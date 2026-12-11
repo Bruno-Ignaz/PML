@@ -21,6 +21,7 @@ class ImageConfig:
     encoder: str = 'convnextv2_atto.fcmae_ft_in1k'  # timm name or 'none' for pixel space
     pretrained: bool = True
     encoder_size: int = 128
+    encoder_shift: int = 0  # random translation by up to this many pixels before the encoder (against ViT grid artifacts)
     pixel_term: bool = True
     temperatures: str = '0.02,0.05,0.2'
     gen_per_class: int = 64  # N_neg, all 10 classes per step
@@ -88,7 +89,7 @@ def train(c: ImageConfig, out, resume=False):
     extra_ema = {d: copy.deepcopy(model).requires_grad_(False) for d in c.extra_ema.split(',') if d}
     forward = torch.compile(model) if c.compile else model
 
-    encoder = None if c.encoder == 'none' else TimmEncoder(c.encoder, c.encoder_size, c.pretrained)
+    encoder = None if c.encoder == 'none' else TimmEncoder(c.encoder, c.encoder_size, c.pretrained, shift=c.encoder_shift)
     temperatures = [float(t) for t in c.temperatures.split(',')]
     loss_fn = FeatureDriftLoss(encoder, temperatures, pixel_term=c.pixel_term,
                                kernel_norm=c.kernel_norm, sinkhorn_iterations=c.sinkhorn_iterations,
