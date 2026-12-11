@@ -39,8 +39,11 @@ class ImageConfig:
     lr: float = 2e-4
     weight_decay: float = 0.01
     warmup: int = 1_000
+    decay_start: int = 0  # step where the lr starts a linear decay to zero
+    decay_steps: int = 0  # 0 keeps the lr constant
     grad_clip: float = 2.0
     ema: float = 0.999
+    extra_ema: str = ''  # more decays kept alongside, e.g. '0.9995,0.9998,0.9999'
     flip: bool = True
 
     # Logging, eval and hw settings
@@ -53,6 +56,7 @@ class ImageConfig:
     device: str = 'cuda'
     bf16: bool = False
     compile: bool = False
+    checkpointing: bool = False
 
 
 def train(c: ImageConfig, out, resume=False):
@@ -68,8 +72,9 @@ def train(c: ImageConfig, out, resume=False):
     sampler = ClassSampler(images, labels, c.flip, device)
     generator_args = dict(dim=c.dim, depth=c.depth, heads=c.heads, patch=c.patch,
                           register_tokens=c.register_tokens, style_tokens=c.style_tokens)
-    model = Generator(**generator_args).to(device)
+    model = Generator(**generator_args, checkpointing=c.checkpointing).to(device)
     ema = copy.deepcopy(model).requires_grad_(False)
+    extra_ema = {d: copy.deepcopy(model).requires_grad_(False) for d in c.extra_ema.split(',') if d}
     forward = torch.compile(model) if c.compile else model
 
     encoder = None if c.encoder == 'none' else TimmEncoder(c.encoder, c.encoder_size, c.pretrained)
@@ -77,7 +82,10 @@ def train(c: ImageConfig, out, resume=False):
     loss_fn = FeatureDriftLoss(encoder, temperatures, pixel_term=c.pixel_term).to(device)
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=c.lr, betas=(0.9, 0.95), weight_decay=c.weight_decay)
-    schedule = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda s: min(1.0, (s + 1) / c.warmup))
+    def lr_factor(s):
+        decay = 1.0 if c.decay_steps == 0 else min(1.0, max(0.0, 1 - (s - c.decay_start) / c.decay_steps))
+        return min(1.0, (s + 1) / c.warmup) * decay
+    schedule = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_factor)
     evaluator = Evaluator(images, device, cache=Path(c.data_root) / 'cifar10_train_inception.npz')
 
     step = 0
@@ -85,9 +93,13 @@ def train(c: ImageConfig, out, resume=False):
         state = torch.load(checkpoint_path, map_location=device)
         model.load_state_dict(state['model'])
         ema.load_state_dict(state['ema'])
+        for decay, averaged in extra_ema.items():
+            if decay in state.get('extra_ema', {}):
+                averaged.load_state_dict(state['extra_ema'][decay])
         optimizer.load_state_dict(state['optimizer'])
         schedule.load_state_dict(state['schedule'])
         step = state['step']
+        (out / f'config_resume_{step:06d}.json').write_text(json.dumps(asdict(c), indent=2))
     else:
         metadata = {
             'config': asdict(c),
@@ -101,6 +113,7 @@ def train(c: ImageConfig, out, resume=False):
     def save_checkpoint():
         state = {
             'model': model.state_dict(), 'ema': ema.state_dict(),
+            'extra_ema': {decay: averaged.state_dict() for decay, averaged in extra_ema.items()},
             'optimizer': optimizer.state_dict(), 'schedule': schedule.state_dict(),
             'step': step, 'config': asdict(c), 'generator': generator_args,
         }
@@ -136,8 +149,8 @@ def train(c: ImageConfig, out, resume=False):
             optimizer.step()
             schedule.step()
             with torch.no_grad():
-                for averaged, current in zip(ema.parameters(), model.parameters()):
-                    averaged.lerp_(current, 1 - c.ema)
+                for decay, target in [(c.ema, ema)] + [(float(d), m) for d, m in extra_ema.items()]:
+                    torch._foreach_lerp_(list(target.parameters()), list(model.parameters()), 1 - decay)
             step += 1
             timed_steps += 1
 

@@ -60,17 +60,18 @@ class Evaluator:
         return {'fid': fid, 'kid': kid, 'samples': len(images)}
 
 
-def evaluate_run(run, checkpoint='checkpoint.pt', samples=50_000, seed=0, device='cuda', data_root=None):
+def evaluate_run(run, checkpoint='checkpoint.pt', samples=50_000, seed=0, device='cuda', data_root=None, ema=None):
     run, device = Path(run), torch.device(device)
     state = torch.load(run / checkpoint, map_location=device)
     data_root = data_root or state['config']['data_root']
     model = Generator(**state['generator']).to(device)
-    model.load_state_dict(state['ema'])
+    model.load_state_dict(state['ema'] if ema is None else state['extra_ema'][ema])
+    tag = '' if ema is None else f'_ema{ema}'
 
     train_images, _ = load_cifar10(data_root, train=True)
     test_images, _ = load_cifar10(data_root, train=False)
     images, _ = generate(model, samples, device, seed)
-    save_image(images[:100].float() / 255, run / f'samples_step_{state["step"]:06d}.png', nrow=10)
+    save_image(images[:100].float() / 255, run / f'samples_step_{state["step"]:06d}{tag}.png', nrow=10)
 
     evaluator = Evaluator(train_images, device, cache=Path(data_root) / 'cifar10_train_inception.npz')
     result = {'step': state['step'], **evaluator(images)}
@@ -81,7 +82,7 @@ def evaluate_run(run, checkpoint='checkpoint.pt', samples=50_000, seed=0, device
     result.update(compute_nn_memorization(
         UnitBatches(images), UnitBatches(train_images), UnitBatches(test_images), evaluator.extractor,
     ))
-    (run / f'eval_step_{state["step"]:06d}_{samples}.json').write_text(json.dumps(result, indent=2))
+    (run / f'eval_step_{state["step"]:06d}_{samples}{tag}.json').write_text(json.dumps(result, indent=2))
     return result
 
 
@@ -93,9 +94,10 @@ def main():
     parser.add_argument('--seed', type=int, default=0)
     parser.add_argument('--device', default='cuda')
     parser.add_argument('--data-root', default=None)
+    parser.add_argument('--ema', default=None, help='Decay of an extra EMA, e.g. 0.9999')
     arguments = parser.parse_args()
     result = evaluate_run(arguments.run, arguments.checkpoint, arguments.samples, arguments.seed,
-                          arguments.device, arguments.data_root)
+                          arguments.device, arguments.data_root, arguments.ema)
     print(json.dumps(result, indent=2))
 
 

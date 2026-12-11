@@ -3,6 +3,7 @@ import math
 import torch
 import torch.nn.functional as F
 from torch import nn
+from torch.utils.checkpoint import checkpoint
 
 
 def _sincos_2d(dim, size):
@@ -45,8 +46,9 @@ class Block(nn.Module):
 
 class Generator(nn.Module):
     def __init__(self, num_classes=10, image_size=32, channels=3, patch=2, dim=384, depth=12, heads=6,
-                 register_tokens=16, style_tokens=32, style_codebook=64):
+                 register_tokens=16, style_tokens=32, style_codebook=64, checkpointing=False):
         super().__init__()
+        self.checkpointing = checkpointing
         self.image_size, self.channels, self.patch = image_size, channels, patch
         self.style_tokens, self.style_codebook = style_tokens, style_codebook
         self.grid = image_size // patch
@@ -89,7 +91,10 @@ class Generator(nn.Module):
         registers = self.registers + self.register_cond(cond).unsqueeze(1)
         x = torch.cat([registers, x], dim=1)
         for block in self.blocks:
-            x = block(x, cond)
+            if self.checkpointing and torch.is_grad_enabled():
+                x = checkpoint(block, x, cond, use_reentrant=False)
+            else:
+                x = block(x, cond)
         x = x[:, registers.shape[1]:]
 
         shift, scale = self.ada(F.silu(cond)).unsqueeze(1).chunk(2, dim=-1)
