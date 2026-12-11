@@ -7,7 +7,7 @@ import torch
 from torchvision.utils import save_image
 
 from .cifar import UnitBatches, load_cifar10, to_unit
-from .generator import Generator
+from .latent import build_generator
 from .image_metrics import (
     InceptionFeatureExtractor,
     _mmd2_poly,
@@ -64,7 +64,7 @@ def evaluate_run(run, checkpoint='checkpoint.pt', samples=50_000, seed=0, device
     run, device = Path(run), torch.device(device)
     state = torch.load(run / checkpoint, map_location=device)
     data_root = data_root or state['config']['data_root']
-    model = Generator(**state['generator']).to(device)
+    model = build_generator(state['generator']).to(device)
     model.load_state_dict(state['ema'] if ema is None else state['extra_ema'][ema])
     tag = '' if ema is None else f'_ema{ema}'
 

@@ -12,7 +12,7 @@ from .cifar import ClassSampler, load_cifar10
 from .encoders import TimmEncoder
 from .evaluate_images import Evaluator, generate
 from .feature_loss import FeatureDriftLoss
-from .generator import Generator
+from .latent import build_generator
 
 
 @dataclass
@@ -37,6 +37,9 @@ class ImageConfig:
     patch: int = 2
     register_tokens: int = 16
     style_tokens: int = 32
+    vae: str = ''  # experimental, e.g. 'stabilityai/sd-vae-ft-ema': generate VAE latents, decode before the loss
+    vae_size: int = 128  # decoder output size; latents are vae_size / 8
+    vae_chunk: int = 16  # images per checkpointed decoder call
 
     # Optimization
     steps: int = 20_000
@@ -76,7 +79,9 @@ def train(c: ImageConfig, out, resume=False):
     sampler = ClassSampler(images, labels, c.flip, device)
     generator_args = dict(dim=c.dim, depth=c.depth, heads=c.heads, patch=c.patch,
                           register_tokens=c.register_tokens, style_tokens=c.style_tokens)
-    model = Generator(**generator_args, checkpointing=c.checkpointing).to(device)
+    if c.vae:
+        generator_args.update(vae=c.vae, vae_size=c.vae_size, vae_chunk=c.vae_chunk)
+    model = build_generator(generator_args, checkpointing=c.checkpointing).to(device)
     ema = copy.deepcopy(model).requires_grad_(False)
     extra_ema = {d: copy.deepcopy(model).requires_grad_(False) for d in c.extra_ema.split(',') if d}
     forward = torch.compile(model) if c.compile else model
