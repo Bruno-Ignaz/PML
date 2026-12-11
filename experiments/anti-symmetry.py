@@ -8,7 +8,7 @@ from lightning.pytorch.callbacks import ModelCheckpoint
 # Frozen, shared by every run: a constant feature map, not model state.
 EXTRACTOR = timm.create_model(
     'convnext_small.dinov3_lvd1689m', pretrained=True, num_classes=0,
-).eval().requires_grad_(False).cuda()
+).eval().requires_grad_(False) #.cuda() # TODO
 
 
 class DriftingModule(LightningModule):
