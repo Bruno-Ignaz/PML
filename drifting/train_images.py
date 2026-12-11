@@ -27,6 +27,8 @@ class ImageConfig:
     pos_per_class: int = 64  # N_pos
     kernel_norm: str = 'xy'  # experimental: xy (paper default), y, none or sinkhorn
     sinkhorn_iterations: int = 5
+    attraction_scale: float = 1.0  # anti-symmetry ablation (paper Table 1): 1, 1 is anti-symmetric
+    repulsion_scale: float = 1.0
 
     # Generator
     dim: int = 384
@@ -82,7 +84,8 @@ def train(c: ImageConfig, out, resume=False):
     encoder = None if c.encoder == 'none' else TimmEncoder(c.encoder, c.encoder_size, c.pretrained)
     temperatures = [float(t) for t in c.temperatures.split(',')]
     loss_fn = FeatureDriftLoss(encoder, temperatures, pixel_term=c.pixel_term,
-                               kernel_norm=c.kernel_norm, sinkhorn_iterations=c.sinkhorn_iterations).to(device)
+                               kernel_norm=c.kernel_norm, sinkhorn_iterations=c.sinkhorn_iterations,
+                               attraction_scale=c.attraction_scale, repulsion_scale=c.repulsion_scale).to(device)
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=c.lr, betas=(0.9, 0.95), weight_decay=c.weight_decay)
     def lr_factor(s):

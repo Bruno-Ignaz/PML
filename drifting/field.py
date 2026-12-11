@@ -59,7 +59,8 @@ def normalize_kernel(logits, norm='xy', iterations=5):
 
 
 @torch.no_grad()
-def drift_from_distances(dist_pos, dist_neg, pos, neg, temperature, mask_self, norm='xy', iterations=5):
+def drift_from_distances(dist_pos, dist_neg, pos, neg, temperature, mask_self, norm='xy', iterations=5,
+                         attraction=1.0, repulsion=1.0, anchor=None):
     count = dist_pos.shape[-1]
     logits = torch.cat([dist_pos, dist_neg], dim=-1).div_(-temperature)
     if mask_self:
@@ -70,14 +71,25 @@ def drift_from_distances(dist_pos, dist_neg, pos, neg, temperature, mask_self, n
 
     positive_total = positive_weights.sum(dim=-1, keepdim=True)
     negative_total = negative_weights.sum(dim=-1, keepdim=True)
-    return negative_total * (positive_weights @ pos) - positive_total * (negative_weights @ neg)
+    attract = negative_total * (positive_weights @ pos)
+    repel = positive_total * (negative_weights @ neg)
+    if attraction == repulsion:
+        return attraction * (attract - repel)
+    # Unequal scales (paper Table 1): the -x terms of the displacements no longer cancel
+    if anchor is None:
+        if not mask_self:
+            raise ValueError('unequal attraction and repulsion need the anchor points')
+        anchor = neg
+    offset = positive_total * negative_total * anchor
+    return attraction * (attract - offset) - repulsion * (repel - offset)
 
 
 @torch.no_grad()
-def drift_field(x, pos, temperature, neg=None):
+def drift_field(x, pos, temperature, neg=None, attraction=1.0, repulsion=1.0):
     mask_self = neg is None
     neg = x if mask_self else neg
-    return drift_from_distances(torch.cdist(x, pos), torch.cdist(x, neg), pos, neg, temperature, mask_self)
+    return drift_from_distances(torch.cdist(x, pos), torch.cdist(x, neg), pos, neg, temperature, mask_self,
+                                attraction=attraction, repulsion=repulsion, anchor=x)
 
 
 def compute_loss(generated, real, temperature, attraction_scale=1.0, repulsion_scale=1.0):

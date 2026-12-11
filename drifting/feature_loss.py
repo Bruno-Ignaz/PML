@@ -32,7 +32,7 @@ def feature_groups(fmap, name, patch_sizes=(2, 4)):
 
 
 @torch.no_grad()
-def feature_drift(x, pos, temperatures, norm='xy', iterations=5):
+def feature_drift(x, pos, temperatures, norm='xy', iterations=5, attraction=1.0, repulsion=1.0):
     dim, count = x.shape[-1], x.shape[-2]
     # V is translation invariant; centering keeps cdist accurate
     center = pos.mean(dim=-2, keepdim=True)
@@ -48,7 +48,7 @@ def feature_drift(x, pos, temperatures, norm='xy', iterations=5):
     drift, lambdas = torch.zeros_like(x), []
     for t in temperatures:
         v = drift_from_distances(dist_pos, dist_neg, pos, x, t * dim ** 0.5, mask_self=True,
-                                 norm=norm, iterations=iterations)
+                                 norm=norm, iterations=iterations, attraction=attraction, repulsion=repulsion)
         lam = v.pow(2).mean().sqrt().clamp_min(1e-12)
         drift += v / lam
         lambdas.append(lam)
@@ -61,13 +61,14 @@ def _by_class(t, classes):
 
 class FeatureDriftLoss(nn.Module):
     def __init__(self, encoder=None, temperatures=(0.02, 0.05, 0.2), patch_sizes=(2, 4), pixel_term=True,
-                 kernel_norm='xy', sinkhorn_iterations=5):
+                 kernel_norm='xy', sinkhorn_iterations=5, attraction_scale=1.0, repulsion_scale=1.0):
         super().__init__()
         self.encoder = encoder
         self.temperatures = tuple(temperatures)
         self.patch_sizes = tuple(patch_sizes)
         self.pixel_term = pixel_term
         self.kernel_norm, self.sinkhorn_iterations = kernel_norm, sinkhorn_iterations
+        self.attraction_scale, self.repulsion_scale = attraction_scale, repulsion_scale
 
     def features(self, images):
         groups = {}
@@ -93,7 +94,8 @@ class FeatureDriftLoss(nn.Module):
 
             with torch.autocast(x.device.type, enabled=False):
                 drift, scale, lambdas = feature_drift(x.detach(), y, self.temperatures,
-                                                        self.kernel_norm, self.sinkhorn_iterations)
+                                                        self.kernel_norm, self.sinkhorn_iterations,
+                                                        self.attraction_scale, self.repulsion_scale)
             x = x / scale
             losses.append(locations * F.mse_loss(x, (x + drift).detach()))
             logs[f'{name}/scale'] = scale
