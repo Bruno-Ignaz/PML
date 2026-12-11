@@ -2,10 +2,11 @@
 
 import torch
 import torch.nn.functional as F
+from collections.abc import Sequence
 
 
 @torch.no_grad()
-def compute_field(generated, real, temperature, attraction_scale=1.0, repulsion_scale=1.0):
+def field(generated: torch.Tensor, real: torch.Tensor, temperature: float, attraction_scale=1.0, repulsion_scale=1.0) -> torch.Tensor:
     """Compute one drift vector per generated point.
 
     attraction_scale, repulsion_scale: weights of V+ and V- (paper Table 1).
@@ -41,9 +42,19 @@ def compute_field(generated, real, temperature, attraction_scale=1.0, repulsion_
     return attraction_scale * attraction - repulsion_scale * repulsion
 
 
-def compute_loss(generated, real, temperature, attraction_scale=1.0, repulsion_scale=1.0):
+def loss(
+    generated: torch.Tensor,
+    real: torch.Tensor,
+    temperature: float | Sequence[float],
+    attraction_scale: float = 1.0,
+    repulsion_scale: float = 1.0,
+) -> tuple[torch.Tensor, torch.Tensor]:
     """Train generated points toward their detached, drifted positions."""
-    drift = compute_field(generated, real, temperature, attraction_scale, repulsion_scale)
+    temperatures = temperature if isinstance(temperature, Sequence) else (temperature,)
+    drift = sum(
+        (field(generated, real, t, attraction_scale, repulsion_scale) for t in temperatures),
+        torch.zeros_like(generated),
+    )
 
     # Treat the drifted positions as fixed targets during backpropagation
     target = (generated + drift).detach()
@@ -51,3 +62,4 @@ def compute_loss(generated, real, temperature, attraction_scale=1.0, repulsion_s
     loss = F.mse_loss(generated, target)
 
     return loss, drift
+

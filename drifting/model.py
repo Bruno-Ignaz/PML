@@ -1,4 +1,3 @@
-import torch
 from torch import nn
 
 class Model(nn.Module):
@@ -18,3 +17,4 @@ class Model(nn.Module):
         
     def forward(self, eps):
         return self.net(eps)
+

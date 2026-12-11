@@ -10,6 +10,9 @@ dependencies = [
     "scipy",
     "matplotlib",
     "torchmetrics>=1.9.0",
+    "transformers[torch]>=5.20.2",
+    "lightning>=2.6.6",
+    "torchvision>=0.29.2",
 ]
 
 [dependency-groups]
