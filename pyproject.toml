@@ -12,7 +12,7 @@ dependencies = [
     "torchmetrics>=1.9.0",
     "transformers[torch]>=5.20.2",
     "lightning>=2.6.6",
-    "torchvision>=0.29.2",
+    "torchvision>=0.29.1",
 ]
 
 [dependency-groups]
@@ -26,6 +26,7 @@ dev = [
 # driver >= 525. macOS keeps the regular PyPI wheel.
 [tool.uv.sources]
 torch = [{ index = "pytorch-cu126", marker = "sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cu126", marker = "sys_platform == 'linux'" }]
 
 [[tool.uv.index]]
 name = "pytorch-cu126"
