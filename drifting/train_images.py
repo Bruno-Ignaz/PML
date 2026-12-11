@@ -25,6 +25,8 @@ class ImageConfig:
     temperatures: str = '0.02,0.05,0.2'
     gen_per_class: int = 64  # N_neg, all 10 classes per step
     pos_per_class: int = 64  # N_pos
+    kernel_norm: str = 'xy'  # experimental: xy (paper default), y, none or sinkhorn
+    sinkhorn_iterations: int = 5
 
     # Generator
     dim: int = 384
@@ -79,7 +81,8 @@ def train(c: ImageConfig, out, resume=False):
 
     encoder = None if c.encoder == 'none' else TimmEncoder(c.encoder, c.encoder_size, c.pretrained)
     temperatures = [float(t) for t in c.temperatures.split(',')]
-    loss_fn = FeatureDriftLoss(encoder, temperatures, pixel_term=c.pixel_term).to(device)
+    loss_fn = FeatureDriftLoss(encoder, temperatures, pixel_term=c.pixel_term,
+                               kernel_norm=c.kernel_norm, sinkhorn_iterations=c.sinkhorn_iterations).to(device)
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=c.lr, betas=(0.9, 0.95), weight_decay=c.weight_decay)
     def lr_factor(s):
