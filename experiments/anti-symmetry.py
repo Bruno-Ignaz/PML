@@ -1,8 +1,14 @@
+import timm
 import torch
+import torch.nn.functional as F
 from drifting import Model, loss
-from transformers import AutoModel
 from lightning.pytorch import LightningModule, Trainer, seed_everything
 from lightning.pytorch.callbacks import ModelCheckpoint
+
+# Frozen, shared by every run: a constant feature map, not model state.
+EXTRACTOR = timm.create_model(
+    'convnext_small.dinov3_lvd1689m', pretrained=True, num_classes=0,
+).eval().requires_grad_(False).cuda()
 
 
 class DriftingModule(LightningModule):
@@ -15,25 +21,18 @@ class DriftingModule(LightningModule):
         self.attraction = attraction
         self.repulsion = repulsion
         self.name = f'anti-symmetry_{attraction}-{repulsion}'
-        self.model = Model(noise_dim=32, hidden=512, depth=12)
-        self.extractor = AutoModel\
-                .from_pretrained('facebook/dinov3-convnext-small-pretrain-lvd1689m')\
-                .eval()\
-                .requires_grad_(False)
+        self.model = Model(noise_dim=32, hidden=512, depth=12, out_shape=(3, 32, 32))
 
-    def train(self, mode: bool = True) -> "DriftingModule":
-        super().train(mode)
-        self.extractor.eval()
-        return self
-
-    def training_step(self, real: torch.Tensor, batch_idx: int) -> torch.Tensor:
+    def training_step(self, batch: tuple[torch.Tensor, torch.Tensor], batch_idx: int) -> torch.Tensor:
+        real, _ = batch
         noise_dim = getattr(self.model, "noise_dim", 32)
         noise = torch.randn(real.size(0), noise_dim, device=self.device)
         generated = self.model(noise)
 
-        gen_features = self.extractor(generated).pooler_output
+        # Unit norm: the kernel exp(-dist / temperature) assumes ||x|| = 1.
+        gen_features = F.normalize(EXTRACTOR(generated), dim=-1)
         with torch.no_grad():
-            real_features = self.extractor(real).pooler_output
+            real_features = F.normalize(EXTRACTOR(real), dim=-1)
 
         step_loss, _ = loss(
             gen_features,
@@ -59,7 +58,10 @@ if __name__ == '__main__':
     from torch.utils.data import DataLoader
     from torchvision import datasets, transforms
 
-    transform = transforms.ToTensor()
+    transform = transforms.Compose([
+        transforms.ToTensor(),
+        transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225]),
+    ])
     train_dataset = datasets.CIFAR10(root="./data", train=True, download=True, transform=transform)
     test_dataset = datasets.CIFAR10(root="./data", train=False, download=True, transform=transform)
 
@@ -79,7 +81,6 @@ if __name__ == '__main__':
         DriftingModule(attraction=1, repulsion=0),
     ]
 
-    trainer = Trainer(deterministic=True, min_steps=20_000)
     for model in experiments:
         checkpoint_cb = ModelCheckpoint(
                 dirpath=f"{OUT_DIR}",
@@ -90,8 +91,7 @@ if __name__ == '__main__':
                 )
         trainer = Trainer(
             deterministic=True,
-            min_steps=20_000,
+            max_steps=20_000,
             callbacks=[checkpoint_cb],
         )
         trainer.fit(model, train_loader, test_loader)
-
