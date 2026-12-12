@@ -22,11 +22,12 @@ class DriftingModel(LightningModule):
 
         self.save_hyperparameters(ignore=['encoder']) # no checkpoints for frozen encoder
         self.encoder = encoder.requires_grad_(False) # frozen 
+        self.strict_loading = False
 
         self.temperature = [0.02, 0.05, 0.2]
         self.attraction = attraction
         self.repulsion = repulsion
-        self.name = f'anti-symmetry_{attraction}-{repulsion}'
+        self.name = f'{attraction}-{repulsion}'
         self.noise_dim = 32
         self.model = Model(noise_dim=self.noise_dim, hidden=1024, depth=30, out_shape=(3, 32, 32))
 
@@ -105,8 +106,8 @@ if __name__ == '__main__':
 
     for model in experiments:
         checkpoint_cb = ModelCheckpoint(
-            dirpath=f"{OUT_DIR}",
-            filename=f"{model.name}-step{{step}}",
+            dirpath=f"{OUT_DIR}/{model.name}",
+            filename=f"step{{step}}",
             save_last=True,
             every_n_train_steps=2_000,
             save_top_k=-1,
@@ -115,7 +116,6 @@ if __name__ == '__main__':
         trainer = Trainer(
             deterministic=True,
             max_steps=20_000,
-            check_val_every_n_epoch=1,
             callbacks=[checkpoint_cb],
             enable_model_summary=True,
             fast_dev_run=False,
