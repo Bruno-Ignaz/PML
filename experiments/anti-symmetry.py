@@ -1,27 +1,36 @@
+"""
+Run anti-symmetry abelation from project root via 
+```
+uv run ./experiments/anti-symmetry.py
+```
+
+"""
+
+
 import timm
 import torch
 import torch.nn.functional as F
 from drifting import Model, loss
 from lightning.pytorch import LightningModule, Trainer, seed_everything
-from lightning.pytorch.callbacks import ModelCheckpoint
-
-# Frozen, shared by every run: a constant feature map, not model state.
-EXTRACTOR = timm.create_model(
-    'convnext_small.dinov3_lvd1689m', pretrained=True, num_classes=0,
-).eval().requires_grad_(False).cuda()
+from lightning.pytorch.callbacks import ModelCheckpoint, ModelSummary
 
 
-class DriftingModule(LightningModule):
+class DriftingModel(LightningModule):
     """Encapsulates generator optimization, frozen feature extraction, and drifting loss."""
 
-    def __init__(self, attraction: float, repulsion: float) -> None:
+    encoder: list[torch.nn.Module]
+
+    def __init__(self, attraction: float, repulsion: float, encoder: torch.nn.Module=torch.nn.Identity()) -> None:
         super().__init__()
-        self.save_hyperparameters()
+
+        self.save_hyperparameters(ignore=['encoder']) # no checkpoints for frozen encoder
+        self.encoder = [encoder.requires_grad_(False)] # frozen 
+
         self.temperature = [0.02, 0.05, 0.2]
         self.attraction = attraction
         self.repulsion = repulsion
         self.name = f'anti-symmetry_{attraction}-{repulsion}'
-        self.model = Model(noise_dim=32, hidden=512, depth=12, out_shape=(3, 32, 32))
+        self.model = Model(noise_dim=32, hidden=1024, depth=3, out_shape=(3, 32, 32))
 
     def training_step(self, batch: tuple[torch.Tensor, torch.Tensor], batch_idx: int) -> torch.Tensor:
         real, _ = batch
@@ -30,10 +39,11 @@ class DriftingModule(LightningModule):
         generated = self.model(noise)
 
         # Unit norm: the kernel exp(-dist / temperature) assumes ||x|| = 1.
-        gen_features = F.normalize(EXTRACTOR(generated), dim=-1)
+        gen_features = F.normalize(self.encoder[0](generated), dim=-1)
         with torch.no_grad():
-            real_features = F.normalize(EXTRACTOR(real), dim=-1)
+            real_features = F.normalize(self.encoder[0](real), dim=-1)
 
+        breakpoint()
         step_loss, _ = loss(
             gen_features,
             real_features,
@@ -46,6 +56,9 @@ class DriftingModule(LightningModule):
 
     def configure_optimizers(self) -> torch.optim.Optimizer:
         return torch.optim.AdamW(self.model.parameters(), lr=1e-4)
+    
+    def on_fit_start(self):
+        self.encoder[0] = self.encoder[0].to(self.device).eval()
 
 
 if __name__ == '__main__':
@@ -69,16 +82,20 @@ if __name__ == '__main__':
     test_loader = DataLoader(test_dataset, batch_size=64, shuffle=False)
 
     # run experiments
-    experiments: list[DriftingModule] = [
-        DriftingModule(attraction=1, repulsion=1),
+    encoder = timm.create_model(
+        'convnext_small.dinov3_lvd1689m', pretrained=True, num_classes=0,
+    )
 
-        DriftingModule(attraction=1.0, repulsion=1.5),
-        DriftingModule(attraction=1.5, repulsion=1.0),
+    experiments: list[DriftingModel] = [
+        DriftingModel(attraction=1, repulsion=1),
 
-        DriftingModule(attraction=1, repulsion=2),
-        DriftingModule(attraction=2, repulsion=1),
+        DriftingModel(attraction=1.0, repulsion=1.5),
+        DriftingModel(attraction=1.5, repulsion=1.0),
 
-        DriftingModule(attraction=1, repulsion=0),
+        DriftingModel(attraction=1, repulsion=2),
+        DriftingModel(attraction=2, repulsion=1),
+
+        DriftingModel(attraction=1, repulsion=0),
     ]
 
     for model in experiments:
@@ -93,7 +110,10 @@ if __name__ == '__main__':
             deterministic=True,
             max_steps=20_000,
             callbacks=[checkpoint_cb],
+            enable_model_summary=True,
+            fast_dev_run=True,
+            enable_progress_bar=False,
         )
-        trainer.fit(model, train_loader, test_loader)
+        trainer.fit(model, train_loader, test_loader, ckpt_path='last')
 
 

@@ -3,7 +3,7 @@ from torch import nn
 
 
 class Model(nn.Module):
-    def __init__(self, noise_dim=32, hidden=256, depth=3, out_shape: int | tuple =2):
+    def __init__(self, noise_dim: int, hidden: int, depth: int, out_shape: int | tuple):
         super().__init__()
         if min(noise_dim, hidden, depth) < 1:
             raise ValueError('Invalid model hyperparameters')
