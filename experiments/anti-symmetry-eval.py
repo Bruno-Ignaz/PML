@@ -2,65 +2,63 @@
 """
 
 import pandas as pd
-from PIL.Image import Image
-from functools import lru_cache 
+from pathlib import Path
 
 # unsued
 import torch 
-import lightning
+from lightning import LightningModule
 
 
-@lru_cache(maxsize=5)
-def load_checkpoint(path: str) -> lightning.LightningModule:
+def benchmark_train_loss(model: LightningModule) -> float:
     """
-    path: path to checkpoint file
-    returns: initialized model
-    """
-    return None # TODO
-
-
-def benchmark_loss(run: str) -> pd.DataFrame:
-    """
-    run: path to directory containing model checkpoints. 
+    model: initialized from checkpoint
 
     returns: DataFrame with columns (checkpoint_path, testing loss, training loss)
     """
     # TODO
-    return pd.DataFrame()
+    return 0
 
-
-def benchmark_fid(run: str) -> pd.DataFrame:
+def benchmark_val_loss(model: LightningModule) -> float:
     """
-    run: path to directory containing model checkpoints. 
+    model: initialized from checkpoint
+
+    returns: DataFrame with columns (checkpoint_path, testing loss, training loss)
+    """
+    # TODO
+    return 0
+
+
+def benchmark_fid(model: LightningModule) -> float:
+    """
+    model: initialized from checkpoint
 
     returns: DataFrame with columns (checkpoint_path, FID)
     """
     # TODO
-    return pd.DataFrame()
+    return 0
 
-
-def image_trajectory(run: str) -> list[Image]: # TODO: better image type?
-    """
-    run: path to directory containing model checkpoints. 
-
-    returns: list of images sampled across checkpoints from the same noise.
-    """
-    # TODO
-    return []
 
 
 if __name__ == '__main__':
     import sys
 
-    runs = sys.argv[1:]
+    runs = [Path(p) for p in sys.argv[1:]]
+
+    noise = torch.randn()
     
     for run in runs:
         print(f"evaluating '{run}'")
-        # TODO check if run is a valid dir
-        # TODO make available gpus are utilized
-        df_fid = benchmark_fid(run)
-        df_loss = benchmark_loss(run)
-        df = None # TODO merge fid and loss df's
-        trajectories = [image_trajectory(run) for _ in range(5)]
-        # TODO save df's and trajectories into run dir.
+
+        df = pd.DataFrame()
+        trajectories = []
+
+        for checkpoint in run.glob('*.chkpt'):
+            model = None # TODO
+            fid = benchmark_fid(model)
+            loss_val = benchmark_val_loss(model)
+            loss_train = benchmark_train_loss(model)
+            images = model(noise)
+
+        
+        # TODO save fid's, loss's and image trajectories
 
