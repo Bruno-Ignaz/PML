@@ -6,17 +6,18 @@ import sys
 from pathlib import Path
 
 import lightning
+import numpy as np
 import pandas as pd
 import timm
 import torch
 import torch.nn.functional as F
 from PIL import Image as PILImage
 from torch.utils.data import DataLoader
-from torchmetrics.image.fid import FrechetInceptionDistance
 from torchvision import datasets, transforms
 
 from anti_symmetry import DriftingModel
 from drifting import loss
+from drifting.image_metrics import InceptionFeatureExtractor, compute_fid, compute_real_stats
 from tqdm import tqdm
 
 DATA = Path(__file__).resolve().parent / "data"
@@ -30,7 +31,10 @@ CHUNK = 512 # encoder inference batch
 BLOCK = 64 # drifting neighborhoods are batch-local, so the loss keeps training's block size
 TRAIN_LOADER = DataLoader(TRAIN_SET, batch_size=CHUNK, shuffle=False, num_workers=0)
 TEST_LOADER = DataLoader(TEST_SET, batch_size=CHUNK, shuffle=False, num_workers=0)
-TRAIN_IMAGES = torch.from_numpy(TRAIN_SET.data).permute(0, 3, 1, 2).contiguous()
+PIXEL_LOADER = DataLoader( # FID reference in [0, 1], the convention of image_metrics
+    datasets.CIFAR10(root=DATA, train=True, download=True, transform=transforms.ToTensor()),
+    batch_size=64, shuffle=False,
+)
 REAL_FEATURES = {} # split -> normalized features of real images; frozen encoder makes them checkpoint-independent
 
 
@@ -51,13 +55,13 @@ def benchmark_loss(model: DriftingModel, split: str = "train") -> float:
             )
     real_features = REAL_FEATURES[split]
 
-    generator = torch.Generator(device=device).manual_seed(0)
-    noise = torch.randn(len(dataset), model.noise_dim, device=device, generator=generator)
+    generator = torch.Generator(device=device).manual_seed(0) # image-sized latents, drawn per chunk
 
     total = 0.0 # sum of per-sample losses, so blocks of any size recombine exactly
     with torch.inference_mode():
         for start in range(0, len(dataset), CHUNK):
-            generated = F.normalize(model.encoder(model(noise[start : start + CHUNK])), dim=-1)
+            noise = torch.randn(min(CHUNK, len(dataset) - start), model.noise_dim, device=device, generator=generator)
+            generated = F.normalize(model.encoder(model(noise)), dim=-1)
             for offset in range(0, len(generated), BLOCK):
                 block = generated[offset : offset + BLOCK]
                 value, _ = loss(
@@ -75,51 +79,34 @@ def benchmark_fid(model: DriftingModel) -> float:
     """
     model: initialized from checkpoint
 
-    returns: DataFrame with columns (checkpoint_path, FID)
+    returns: FID of 10,000 generated images against the CIFAR-10 training split
     """
     device = next(model.parameters()).device
-    if "reference" not in benchmark_fid.__dict__:
-        metric = FrechetInceptionDistance(
-            feature=2048,
-            normalize=False,
-            reset_real_features=False,
-        ).to(device)
-        cache = DATA / "fid_reference.pt"
+    if "extractor" not in benchmark_fid.__dict__:
+        benchmark_fid.extractor = InceptionFeatureExtractor(device)
+        cache = DATA / "fid_reference.npz"
         if cache.exists():
-            state = torch.load(cache, map_location=device)
-            metric.real_features_sum = state["sum"]
-            metric.real_features_cov_sum = state["cov"]
-            metric.real_features_num_samples = state["count"]
+            state = np.load(cache)
+            benchmark_fid.real_stats = (state["mu"], state["sigma"])
         else:
-            for start in range(0, len(TRAIN_IMAGES), 64):
-                metric.update(TRAIN_IMAGES[start : start + 64].to(device), real=True)
-            torch.save(
-                {
-                    "sum": metric.real_features_sum.cpu(),
-                    "cov": metric.real_features_cov_sum.cpu(),
-                    "count": metric.real_features_num_samples.cpu(),
-                },
-                cache,
-            )
-        benchmark_fid.reference = metric
-    metric = benchmark_fid.reference
-    metric.reset()
+            benchmark_fid.real_stats = compute_real_stats(PIXEL_LOADER, benchmark_fid.extractor)
+            np.savez(cache, mu=benchmark_fid.real_stats[0], sigma=benchmark_fid.real_stats[1])
+    extractor = benchmark_fid.extractor
 
     generator = torch.Generator(device=device).manual_seed(0)
-    noise = torch.randn(10_000, model.noise_dim, device=device, generator=generator)
     mean = torch.tensor([0.485, 0.456, 0.406], device=device).view(1, 3, 1, 1)
     std = torch.tensor([0.229, 0.224, 0.225], device=device).view(1, 3, 1, 1)
 
     with torch.inference_mode():
-        for start in range(0, len(noise), CHUNK):
-            generated = model(noise[start : start + CHUNK])
-            images = (
-                (generated * std + mean).clamp(0, 1).mul(255).round().to(torch.uint8)
-            )
-            for index in range(0, len(images), 64):
-                metric.update(images[index : index + 64], real=False)
-    return float(metric.compute())
+        generated = torch.cat([
+            model(torch.randn(CHUNK, model.noise_dim, device=device, generator=generator))
+            for _ in range(10_000 // CHUNK)
+        ])
+    images = (generated * std + mean).clamp(0, 1).cpu() # image_metrics expects [0, 1]
 
+    return compute_fid(
+        images, None, extractor, real_stats=benchmark_fid.real_stats, num_gen_samples=len(images)
+    )["fid"]
 
 
 if __name__ == '__main__':
@@ -166,7 +153,9 @@ if __name__ == '__main__':
                 repulsion=float(hyperparameters.get("repulsion", 1.0)),
                 encoder=encoder,
             )
-            model.load_state_dict(state["state_dict"], strict=False)
+            missing, unexpected = model.load_state_dict(state["state_dict"], strict=False)
+            if unexpected or any(not key.startswith("encoder.") for key in missing):
+                raise ValueError(f"{checkpoint} does not match {type(model).__name__}")
             model.to(device).eval()
 
             # identical noise for every checkpoint: trajectories stay comparable
