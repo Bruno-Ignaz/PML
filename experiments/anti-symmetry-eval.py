@@ -3,6 +3,21 @@
 
 import pandas as pd
 from PIL.Image import Image
+from functools import lru_cache 
+
+# unsued
+import torch 
+import lightning
+
+
+@lru_cache(maxsize=5)
+def load_checkpoint(path: str) -> lightning.LightningModule:
+    """
+    path: path to checkpoint file
+    returns: initialized model
+    """
+    return None # TODO
+
 
 def benchmark_loss(run: str) -> pd.DataFrame:
     """
