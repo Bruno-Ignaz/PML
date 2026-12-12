@@ -5,45 +5,41 @@ uv run ./experiments/anti-symmetry.py
 ```
 
 """
-
-
 import timm
 import torch
 import torch.nn.functional as F
 from drifting import Model, loss
 from lightning.pytorch import LightningModule, Trainer, seed_everything
-from lightning.pytorch.callbacks import ModelCheckpoint, ModelSummary
+from lightning.pytorch.callbacks import ModelCheckpoint
+
 
 
 class DriftingModel(LightningModule):
     """Encapsulates generator optimization, frozen feature extraction, and drifting loss."""
 
-    encoder: list[torch.nn.Module]
-
-    def __init__(self, attraction: float, repulsion: float, encoder: torch.nn.Module=torch.nn.Identity()) -> None:
+    def __init__(self, attraction: float, repulsion: float, encoder: torch.nn.Module) -> None:
         super().__init__()
 
         self.save_hyperparameters(ignore=['encoder']) # no checkpoints for frozen encoder
-        self.encoder = [encoder.requires_grad_(False)] # frozen 
+        self.encoder = encoder.requires_grad_(False) # frozen 
 
         self.temperature = [0.02, 0.05, 0.2]
         self.attraction = attraction
         self.repulsion = repulsion
         self.name = f'anti-symmetry_{attraction}-{repulsion}'
-        self.model = Model(noise_dim=32, hidden=1024, depth=3, out_shape=(3, 32, 32))
+        self.noise_dim = 32
+        self.model = Model(noise_dim=self.noise_dim, hidden=1024, depth=30, out_shape=(3, 32, 32))
 
     def training_step(self, batch: tuple[torch.Tensor, torch.Tensor], batch_idx: int) -> torch.Tensor:
         real, _ = batch
-        noise_dim = getattr(self.model, "noise_dim", 32)
-        noise = torch.randn(real.size(0), noise_dim, device=self.device)
+        noise = torch.randn(real.size(0), self.noise_dim, device=self.device)
         generated = self.model(noise)
 
         # Unit norm: the kernel exp(-dist / temperature) assumes ||x|| = 1.
-        gen_features = F.normalize(self.encoder[0](generated), dim=-1)
+        gen_features = F.normalize(self.encoder(generated), dim=-1)
         with torch.no_grad():
-            real_features = F.normalize(self.encoder[0](real), dim=-1)
+            real_features = F.normalize(self.encoder(real), dim=-1)
 
-        breakpoint()
         step_loss, _ = loss(
             gen_features,
             real_features,
@@ -58,13 +54,22 @@ class DriftingModel(LightningModule):
         return torch.optim.AdamW(self.model.parameters(), lr=1e-4)
     
     def on_fit_start(self):
-        self.encoder[0] = self.encoder[0].to(self.device).eval()
+        self.encoder = self.encoder.to(self.device).eval()
+
+    def on_save_checkpoint(self, checkpoint: dict[str, dict]) -> None:
+        checkpoint["state_dict"] = {
+            k: v for k, v in checkpoint["state_dict"].items() if not k.startswith("encoder.")
+        }
 
 
 if __name__ == '__main__':
-    seed_everything(42, workers=True)
+    import sys
 
-    OUT_DIR = "./output"
+    seed_everything(42, workers=True)
+    torch.set_float32_matmul_precision('medium') # slightly faster
+
+    OUT_DIR = sys.argv[1]
+    print(f'{OUT_DIR=}')
 
     # load data set
 
@@ -87,32 +92,34 @@ if __name__ == '__main__':
     )
 
     experiments: list[DriftingModel] = [
-        DriftingModel(attraction=1, repulsion=1),
+        DriftingModel(attraction=1, repulsion=1, encoder=encoder),
 
-        DriftingModel(attraction=1.0, repulsion=1.5),
-        DriftingModel(attraction=1.5, repulsion=1.0),
+        DriftingModel(attraction=1.0, repulsion=1.5, encoder=encoder),
+        DriftingModel(attraction=1.5, repulsion=1.0, encoder=encoder),
 
-        DriftingModel(attraction=1, repulsion=2),
-        DriftingModel(attraction=2, repulsion=1),
+        DriftingModel(attraction=1, repulsion=2, encoder=encoder),
+        DriftingModel(attraction=2, repulsion=1, encoder=encoder),
 
-        DriftingModel(attraction=1, repulsion=0),
+        DriftingModel(attraction=1, repulsion=0, encoder=encoder),
     ]
 
     for model in experiments:
         checkpoint_cb = ModelCheckpoint(
-                dirpath=f"{OUT_DIR}",
-                filename=f"{model.name}-step{{step}}",
-                every_n_train_steps=2_000,
-                save_top_k=-1,
-                auto_insert_metric_name=False,
-                )
+            dirpath=f"{OUT_DIR}",
+            filename=f"{model.name}-step{{step}}",
+            save_last=True,
+            every_n_train_steps=2_000,
+            save_top_k=-1,
+            auto_insert_metric_name=False,
+        )
         trainer = Trainer(
             deterministic=True,
             max_steps=20_000,
+            check_val_every_n_epoch=1,
             callbacks=[checkpoint_cb],
             enable_model_summary=True,
-            fast_dev_run=True,
-            enable_progress_bar=False,
+            fast_dev_run=False,
+            enable_progress_bar=True,
         )
         trainer.fit(model, train_loader, test_loader, ckpt_path='last')
 
