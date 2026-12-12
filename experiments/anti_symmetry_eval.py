@@ -17,6 +17,7 @@ from torchvision import datasets, transforms
 
 from anti_symmetry import DriftingModel
 from drifting import loss
+from tqdm import tqdm
 
 DATA = Path(__file__).resolve().parent / "data"
 TRANSFORM = transforms.Compose([
@@ -25,9 +26,12 @@ TRANSFORM = transforms.Compose([
 ])
 TRAIN_SET = datasets.CIFAR10(root=DATA, train=True, download=True, transform=TRANSFORM)
 TEST_SET = datasets.CIFAR10(root=DATA, train=False, download=True, transform=TRANSFORM)
-TRAIN_LOADER = DataLoader(TRAIN_SET, batch_size=64, shuffle=False, num_workers=0, pin_memory=True)
-TEST_LOADER = DataLoader(TEST_SET, batch_size=64, shuffle=False, num_workers=0, pin_memory=True)
+CHUNK = 512 # encoder inference batch
+BLOCK = 64 # drifting neighborhoods are batch-local, so the loss keeps training's block size
+TRAIN_LOADER = DataLoader(TRAIN_SET, batch_size=CHUNK, shuffle=False, num_workers=0)
+TEST_LOADER = DataLoader(TEST_SET, batch_size=CHUNK, shuffle=False, num_workers=0)
 TRAIN_IMAGES = torch.from_numpy(TRAIN_SET.data).permute(0, 3, 1, 2).contiguous()
+REAL_FEATURES = {} # split -> normalized features of real images; frozen encoder makes them checkpoint-independent
 
 
 def benchmark_loss(model: DriftingModel, split: str = "train") -> float:
@@ -39,29 +43,32 @@ def benchmark_loss(model: DriftingModel, split: str = "train") -> float:
     """
     dataset, loader = (TRAIN_SET, TRAIN_LOADER) if split == "train" else (TEST_SET, TEST_LOADER)
     device = next(model.parameters()).device
+
+    if split not in REAL_FEATURES:
+        with torch.inference_mode():
+            REAL_FEATURES[split] = torch.cat(
+                [F.normalize(model.encoder(images.to(device)), dim=-1).cpu() for images, _ in loader]
+            )
+    real_features = REAL_FEATURES[split]
+
     generator = torch.Generator(device=device).manual_seed(0)
     noise = torch.randn(len(dataset), model.noise_dim, device=device, generator=generator)
 
-    total = 0.0
-    seen = 0
-    with torch.no_grad():
-        for batch_idx, (real, _) in enumerate(loader):
-            real = real.to(device, non_blocking=True)
-            start = batch_idx * loader.batch_size
-            generated = model(noise[start : start + len(real)])
-            generated_features = F.normalize(model.encoder(generated), dim=-1)
-            real_features = F.normalize(model.encoder(real), dim=-1)
-            value, _ = loss(
-                generated_features,
-                real_features,
-                model.temperature,
-                attraction_scale=model.attraction,
-                repulsion_scale=model.repulsion,
-            )
-            total += float(value) * len(real)
-            seen += len(real)
-    return total / seen
-
+    total = 0.0 # sum of per-sample losses, so blocks of any size recombine exactly
+    with torch.inference_mode():
+        for start in range(0, len(dataset), CHUNK):
+            generated = F.normalize(model.encoder(model(noise[start : start + CHUNK])), dim=-1)
+            for offset in range(0, len(generated), BLOCK):
+                block = generated[offset : offset + BLOCK]
+                value, _ = loss(
+                    block,
+                    real_features[start + offset : start + offset + BLOCK].to(device),
+                    model.temperature,
+                    attraction_scale=model.attraction,
+                    repulsion_scale=model.repulsion,
+                )
+                total += float(value) * len(block)
+    return total / len(dataset)
 
 
 def benchmark_fid(model: DriftingModel) -> float:
@@ -77,8 +84,23 @@ def benchmark_fid(model: DriftingModel) -> float:
             normalize=False,
             reset_real_features=False,
         ).to(device)
-        for start in range(0, len(TRAIN_IMAGES), 64):
-            metric.update(TRAIN_IMAGES[start : start + 64].to(device), real=True)
+        cache = DATA / "fid_reference.pt"
+        if cache.exists():
+            state = torch.load(cache, map_location=device)
+            metric.real_features_sum = state["sum"]
+            metric.real_features_cov_sum = state["cov"]
+            metric.real_features_num_samples = state["count"]
+        else:
+            for start in range(0, len(TRAIN_IMAGES), 64):
+                metric.update(TRAIN_IMAGES[start : start + 64].to(device), real=True)
+            torch.save(
+                {
+                    "sum": metric.real_features_sum.cpu(),
+                    "cov": metric.real_features_cov_sum.cpu(),
+                    "count": metric.real_features_num_samples.cpu(),
+                },
+                cache,
+            )
         benchmark_fid.reference = metric
     metric = benchmark_fid.reference
     metric.reset()
@@ -88,9 +110,9 @@ def benchmark_fid(model: DriftingModel) -> float:
     mean = torch.tensor([0.485, 0.456, 0.406], device=device).view(1, 3, 1, 1)
     std = torch.tensor([0.229, 0.224, 0.225], device=device).view(1, 3, 1, 1)
 
-    with torch.no_grad():
-        for start in range(0, len(noise), 500):
-            generated = model(noise[start : start + 500])
+    with torch.inference_mode():
+        for start in range(0, len(noise), CHUNK):
+            generated = model(noise[start : start + CHUNK])
             images = (
                 (generated * std + mean).clamp(0, 1).mul(255).round().to(torch.uint8)
             )
@@ -136,7 +158,7 @@ if __name__ == '__main__':
         rows = []
         trajectory = []
 
-        for checkpoint in paths:
+        for checkpoint in tqdm(paths):
             state = torch.load(checkpoint, map_location="cpu", weights_only=False)
             hyperparameters = state.get("hyper_parameters", {})
             model = DriftingModel(
