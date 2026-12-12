@@ -1,7 +1,7 @@
 """
 Run anti-symmetry abelation from project root via 
 ```
-uv run ./experiments/anti-symmetry.py
+uv run ./experiments/anti_symmetry.py
 ```
 
 """
@@ -31,10 +31,14 @@ class DriftingModel(LightningModule):
         self.noise_dim = 32
         self.model = Model(noise_dim=self.noise_dim, hidden=1024, depth=30, out_shape=(3, 32, 32))
 
+    def forward(self, eps: torch.Tensor) -> torch.Tensor:
+        """Map noise to images: the generator is the module's forward pass."""
+        return self.model(eps)
+
     def training_step(self, batch: tuple[torch.Tensor, torch.Tensor], batch_idx: int) -> torch.Tensor:
         real, _ = batch
         noise = torch.randn(real.size(0), self.noise_dim, device=self.device)
-        generated = self.model(noise)
+        generated = self(noise)
 
         # Unit norm: the kernel exp(-dist / temperature) assumes ||x|| = 1.
         gen_features = F.normalize(self.encoder(generated), dim=-1)

@@ -3,7 +3,7 @@
 
 ```bash
 uv sync
-uv run ./experiments/anti-symmetry.py # creates snapshots
+uv run ./experiments/anti_symmetry.py # creates snapshots
 uv run ./benchmark/
 ```
 
