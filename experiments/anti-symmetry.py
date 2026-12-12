@@ -8,7 +8,7 @@ from lightning.pytorch.callbacks import ModelCheckpoint
 # Frozen, shared by every run: a constant feature map, not model state.
 EXTRACTOR = timm.create_model(
     'convnext_small.dinov3_lvd1689m', pretrained=True, num_classes=0,
-).eval().requires_grad_(False) #.cuda() # TODO
+).eval().requires_grad_(False).cuda()
 
 
 class DriftingModule(LightningModule):
@@ -62,10 +62,10 @@ if __name__ == '__main__':
         transforms.ToTensor(),
         transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225]),
     ])
-    train_dataset = datasets.CIFAR10(root="./data", train=True, download=True, transform=transform)
-    test_dataset = datasets.CIFAR10(root="./data", train=False, download=True, transform=transform)
+    train_dataset = datasets.CIFAR10(root="./experiments/data", train=True, download=True, transform=transform)
+    test_dataset = datasets.CIFAR10(root="./experiments/data", train=False, download=True, transform=transform)
 
-    train_loader = DataLoader(train_dataset, batch_size=64, shuffle=True)
+    train_loader = DataLoader(train_dataset, batch_size=64, shuffle=True, num_workers=15, pin_memory=True, persistent_workers=True)
     test_loader = DataLoader(test_dataset, batch_size=64, shuffle=False)
 
     # run experiments
