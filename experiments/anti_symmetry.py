@@ -32,7 +32,7 @@ class DriftingModel(LightningModule):
         self.noise_dim = 3 * 32 * 32
         # Unconditional: the anti-symmetry ablation varies only attraction/repulsion,
         # so labels and style collapse to a single learned constant.
-        self.model = Generator(num_classes=1, style_codebook=1, image_size=32, channels=3, patch=2, dim=384, depth=12, heads=6, checkpointing=True)
+        self.model = Generator(num_classes=1, style_codebook=1, image_size=32, channels=3, patch=2, dim=384, depth=12, heads=6, checkpointing=False)
 
     def forward(self, eps: torch.Tensor) -> torch.Tensor:
         """Map noise to images: the generator is the module's forward pass."""
