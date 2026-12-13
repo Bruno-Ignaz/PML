@@ -26,6 +26,7 @@ class ImageConfig:
     temperatures: str = '0.02,0.05,0.2'
     gen_per_class: int = 64  # N_neg, all 10 classes per step
     pos_per_class: int = 64  # N_pos
+    groups_per_class: int = 1  # split each class into independent drift groups, N_pos and N_neg per group = per_class / groups (paper Table 2)
     kernel_norm: str = 'xy'  # experimental: xy (paper default), y, none or sinkhorn
     sinkhorn_iterations: int = 5
     attraction_scale: float = 1.0  # anti-symmetry ablation (paper Table 1): 1, 1 is anti-symmetric
@@ -151,6 +152,9 @@ def train(c: ImageConfig, out, resume=False):
         print(f"step {step}: FID {metrics['fid']:.2f}, KID {metrics['kid']:.4f}{extra}", flush=True)
 
     classes = torch.arange(10, device=device)
+    groups = len(classes) * c.groups_per_class
+    if c.gen_per_class % c.groups_per_class or c.pos_per_class % c.groups_per_class:
+        raise ValueError('gen_per_class and pos_per_class must be divisible by groups_per_class')
     labels_step = classes.repeat_interleave(c.gen_per_class)
     autocast = torch.autocast(device.type, dtype=torch.bfloat16, enabled=c.bf16 and device.type == 'cuda')
 
@@ -159,10 +163,10 @@ def train(c: ImageConfig, out, resume=False):
     timer, timed_steps = time.perf_counter(), 0
     with open(out / 'log.jsonl', 'a') as log:
         while step < c.steps:
-            positive = sampler.sample(classes, c.pos_per_class)
+            positive = sampler.sample(classes, c.pos_per_class).unflatten(1, (c.groups_per_class, -1)).flatten(0, 1)
             noise, style = model.sample_inputs(len(labels_step), device)
             with autocast:
-                generated = forward(noise, labels_step, style).float().unflatten(0, (len(classes), -1))
+                generated = forward(noise, labels_step, style).float().unflatten(0, (groups, -1))
                 loss, logs = loss_fn(generated, positive)
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
