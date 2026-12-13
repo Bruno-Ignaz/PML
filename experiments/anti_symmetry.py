@@ -8,8 +8,8 @@ uv run ./experiments/anti_symmetry.py
 import timm
 import torch
 import torch.nn.functional as F
-from drifting import loss
 from drifting.diffusion_transformer import Generator
+from drifting.feature_drifting_loss import FeatureDriftLoss
 from lightning.pytorch import LightningModule, Trainer, seed_everything
 from lightning.pytorch.callbacks import ModelCheckpoint
 
@@ -29,6 +29,11 @@ class DriftingModel(LightningModule):
         self.strict_loading = False
 
         self.temperature = [0.02, 0.05, 0.2]
+        self.loss_fn = FeatureDriftLoss(
+            temperatures=self.temperature,
+            attraction_scale=attraction,
+            repulsion_scale=repulsion,
+        )
         self.attraction = attraction
         self.repulsion = repulsion
         self.name = f'{attraction}-{repulsion}'
@@ -54,13 +59,8 @@ class DriftingModel(LightningModule):
         with torch.no_grad():
             real_features = F.normalize(self.encoder(real), dim=-1)
 
-        step_loss, _ = loss(
-            gen_features,
-            real_features,
-            self.temperature,
-            attraction_scale=self.attraction,
-            repulsion_scale=self.repulsion,
-        )
+        # One class, batch = drifting neighborhood: shape (classes, samples, dim).
+        step_loss, _ = self.loss_fn(gen_features[None], real_features[None])
         self.log("train_loss", step_loss, prog_bar=True)
         return step_loss
 

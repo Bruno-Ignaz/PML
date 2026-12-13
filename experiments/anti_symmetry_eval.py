@@ -16,7 +16,6 @@ from torch.utils.data import DataLoader
 from torchvision import datasets, transforms
 
 from anti_symmetry import DriftingModel
-from drifting import loss
 from drifting.image_metrics import InceptionFeatureExtractor, compute_fid, compute_real_stats
 from tqdm import tqdm
 
@@ -64,12 +63,10 @@ def benchmark_loss(model: DriftingModel, split: str = "train") -> float:
             generated = F.normalize(model.encoder(model(noise)), dim=-1)
             for offset in range(0, len(generated), BLOCK):
                 block = generated[offset : offset + BLOCK]
-                value, _ = loss(
-                    block,
-                    real_features[start + offset : start + offset + BLOCK].to(device),
-                    model.temperature,
-                    attraction_scale=model.attraction,
-                    repulsion_scale=model.repulsion,
+                # Same (classes, samples, dim) contract as training: one class, block = neighborhood.
+                value, _ = model.loss_fn(
+                    block[None],
+                    real_features[start + offset : start + offset + BLOCK].to(device)[None],
                 )
                 total += float(value) * len(block)
     return total / len(dataset)
