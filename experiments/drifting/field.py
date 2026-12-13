@@ -51,8 +51,9 @@ def loss(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Train generated points toward their detached, drifted positions."""
     temperatures = temperature if isinstance(temperature, Sequence) else (temperature,)
+    scale = generated.shape[-1] ** 0.5
     drift = sum(
-        (field(generated, real, t, attraction_scale, repulsion_scale) for t in temperatures),
+        (field(generated, real, t * scale, attraction_scale, repulsion_scale) for t in temperatures),
         torch.zeros_like(generated),
     )
 

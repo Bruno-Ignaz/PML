@@ -22,7 +22,10 @@ class DriftingModel(LightningModule):
         super().__init__()
 
         self.save_hyperparameters(ignore=['encoder']) # no checkpoints for frozen encoder
-        self.encoder = encoder.requires_grad_(False) # frozen 
+        self.encoder = torch.nn.Sequential(
+            torch.nn.Upsample(size=128, mode="bilinear", align_corners=False),
+            encoder.requires_grad_(False),
+        ) 
         self.strict_loading = False
 
         self.temperature = [0.02, 0.05, 0.2]
