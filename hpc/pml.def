@@ -1,0 +1,31 @@
+Bootstrap: docker
+From: nvidia/cuda:12.6.3-cudnn-runtime-ubuntu24.04
+
+# Python environment for drifting on CIFAR-10 (torch 2.x + torchvision + timm).
+# Build once on the cluster:
+#   srun --partition=cpu-2h --pty bash
+#   apptainer build -B /dev/shm:/tmp pml.sif hpc/pml.def
+
+%post
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y --no-install-recommends \
+        python3 python3-venv python3-pip \
+        libgl1 libglib2.0-0 ca-certificates wget curl
+
+    python3 -m venv /opt/venv
+    /opt/venv/bin/pip install --upgrade pip
+    /opt/venv/bin/pip install torch torchvision \
+        --index-url https://download.pytorch.org/whl/cu126
+    /opt/venv/bin/pip install timm numpy scipy matplotlib
+
+    apt-get clean
+    rm -rf /var/lib/apt/lists/*
+
+%environment
+    export PATH=/opt/venv/bin:$PATH
+    export MPLCONFIGDIR=/tmp/matplotlib
+    export NUMBA_CACHE_DIR=/tmp/numba
+
+%runscript
+    exec python "$@"

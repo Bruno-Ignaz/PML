@@ -17,3 +17,6 @@ __pycache__/
 /output0.2norm
 run_all.py
 /data
+/slurm_logs
+inception-2015-12-05.pt
+*.zip
