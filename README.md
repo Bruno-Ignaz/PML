@@ -208,6 +208,49 @@ optimizer.step()
 
 Paths in the table are relative to `drifting/` unless explicitly stated.
 
+## Milestone 2: CIFAR-10 image generation
+
+The image experiments of the Milestone 2 report train a class-conditional DiT-S/2 generator with
+`drifting.train_images`. The drifting loss is computed on the features of frozen encoders (input upsampled to
+128x128), plus a pixel group and per-channel mean squares. All reported runs share these settings:
+
+```bash
+COMMON="--data-root data --bf16 --gen-per-class 32 --pos-per-class 32 --eval-samples 50000 --keep-eval-weights"
+python -m drifting.train_images --out runs/NAME $COMMON [flags from the table]
+```
+
+`--checkpointing` saves GPU memory (needed on 16 GB GPUs). `--resume` continues a run from its last checkpoint, e.g.
+with a larger `--steps`. Runs have 20,000 steps unless stated otherwise.
+
+| Report | Flags |
+|---|---|
+| Fig. 1, Tab. 1: pixel space | `--encoder none --steps 40000` |
+| Fig. 1, Tab. 1: ConvNeXt-V2 atto | `--encoder convnextv2_atto.fcmae_ft_in1k --steps 40000` |
+| Tab. 1: ConvNeXt-V2 tiny | `--encoder convnextv2_tiny.fcmae_ft_in1k` |
+| Tab. 1: DINOv3 ViT-S/16, with shift | `--encoder vit_small_patch16_dinov3.lvd1689m`, `--encoder-shift 2` |
+| Tab. 1 to 4, Fig. 6: DINOv3 ConvNeXt-T, base of the ablations | `--encoder convnext_tiny.dinov3_lvd1689m`, seeds `--seed 1` and `--seed 2` |
+| Tab. 1: ViT-S/16 + ConvNeXt-T, with shift | `--encoder vit_small_patch16_dinov3.lvd1689m,convnext_tiny.dinov3_lvd1689m`, `--encoder-shift 2` |
+| Fig. 7, Tab. 6: final model | ViT-S/16 + ConvNeXt-T with `--encoder-shift 2 --steps 100000` (`--eval-every 4000` after 40k steps) |
+| Tab. 2: group size 16 and 8 | ConvNeXt-T with `--groups-per-class 2` and `4` |
+| Tab. 3, Fig. 4 and 5: anti-symmetry | ConvNeXt-T with `--attraction-scale A --repulsion-scale R` |
+| Tab. 4: temperatures | ConvNeXt-T with `--temperatures 0.05` (single) or `0.01,0.02,0.05` and `0.05,0.2,0.5` |
+
+Evaluation and analysis:
+
+- `python -m drifting.evaluate_images runs/NAME` evaluates the last checkpoint: FID (50k), KID, precision/recall
+  and the nearest-neighbor memorization rates.
+- `python eval_checkpoints.py --data-root data --cache feature_cache --out eval.jsonl NAME=runs/NAME/checkpoint.pt ...`
+  evaluates checkpoints on 50k generated images (the report tables).
+- `python pack_samples.py FOLDER samples.npz` and `python eval_external.py ... NAME=samples.npz` evaluate the
+  StyleGAN2-ADA and DDPM samples with the same protocol.
+- `python vdrift.py --run runs/NAME --data-root data --out vdrift.jsonl --per-class 128 --repeats 4` measures the
+  drift magnitude of the saved EMA weights (Fig. 6).
+- `python report_figures_ms2.py --runs runs --vdrift vdrift.jsonl --stylegan stylegan2.npz --ddpm ddpm.npz --out figures`
+  draws Fig. 1 to 8 of the report from complete runs (one directory per run, names in the script).
+
+All metrics use torchvision's Inception-v3. The FID is therefore not directly comparable to FID values computed
+with pytorch-fid or StyleGAN2-ADA.
+
 ## Sources and scope
 
 Deng et al., *Generative Modeling via Drifting*:

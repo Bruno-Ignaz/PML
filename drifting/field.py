@@ -41,6 +41,39 @@ def compute_field(generated, real, temperature, attraction_scale=1.0, repulsion_
     return attraction_scale * attraction - repulsion_scale * repulsion
 
 
+def normalize_kernel(logits):
+    # Normalize along rows and columns: geometric mean of the softmax over y and the softmax over x
+    log_rows = logits.logsumexp(dim=-1, keepdim=True)
+    log_columns = logits.logsumexp(dim=-2, keepdim=True)
+    return logits.sub_(0.5 * (log_rows + log_columns)).exp_()
+
+
+@torch.no_grad()
+def drift_from_distances(dist_pos, dist_neg, pos, neg, temperature, mask_self,
+                         attraction=1.0, repulsion=1.0, anchor=None):
+    count = dist_pos.shape[-1]
+    logits = torch.cat([dist_pos, dist_neg], dim=-1).div_(-temperature)
+    if mask_self:
+        logits[..., count:].diagonal(dim1=-2, dim2=-1).fill_(float('-inf'))
+
+    weights = normalize_kernel(logits)
+    positive_weights, negative_weights = weights.split([count, weights.shape[-1] - count], dim=-1)
+
+    positive_total = positive_weights.sum(dim=-1, keepdim=True)
+    negative_total = negative_weights.sum(dim=-1, keepdim=True)
+    attract = negative_total * (positive_weights @ pos)
+    repel = positive_total * (negative_weights @ neg)
+    if attraction == repulsion:
+        return attraction * (attract - repel)
+    # Unequal scales (paper Table 1): the -x terms of the displacements no longer cancel
+    if anchor is None:
+        if not mask_self:
+            raise ValueError('unequal attraction and repulsion need the anchor points')
+        anchor = neg
+    offset = positive_total * negative_total * anchor
+    return attraction * (attract - offset) - repulsion * (repel - offset)
+
+
 def compute_loss(generated, real, temperature, attraction_scale=1.0, repulsion_scale=1.0):
     """Train generated points toward their detached, drifted positions."""
     drift = compute_field(generated, real, temperature, attraction_scale, repulsion_scale)
