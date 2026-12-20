@@ -17,3 +17,6 @@ __pycache__/
 /output0.2norm
 run_all.py
 /data
+
+# macOS
+.DS_Store
