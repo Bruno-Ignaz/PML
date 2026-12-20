@@ -50,8 +50,7 @@ class ImageConfig:
     # Logging, eval and hw settings
     log_every: int = 50
     eval_every: int = 2_000
-    eval_samples: int = 10_000  # with 50_000 the first 10k also give the 10k FID
-    fid_detector: str = ''  # path to inception-2015-12-05.pt: adds the reference FID next to torchvision's
+    eval_samples: int = 10_000  # FID with all of them, KID with the first 10k
     keep_eval_weights: bool = False  # save the EMA weights at every evaluation in weights/
     checkpoint_every: int = 1_000
     seed: int = 0
@@ -89,8 +88,7 @@ def train(c: ImageConfig, out, resume=False):
     def lr_factor(s):
         return min(1.0, (s + 1) / c.warmup)  # linear warmup, then a constant lr
     schedule = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_factor)
-    evaluator = Evaluator(images, device, cache=Path(c.data_root) / 'cifar10_train_inception.npz',
-                          standard=c.fid_detector or None)
+    evaluator = Evaluator(images, device, cache=Path(c.data_root) / 'cifar10_train_inception.npz')
 
     step = 0
     if resuming:
@@ -131,8 +129,7 @@ def train(c: ImageConfig, out, resume=False):
         save_image(grid.float() / 255, out / 'samples' / f'step_{step:06d}.png', nrow=10)
         with open(out / 'eval.jsonl', 'a') as file:
             file.write(json.dumps(metrics) + '\n')
-        extra = ''.join(f", {k} {metrics[k]:.2f}" for k in ('fid_10k', 'fid_standard', 'fid_standard_10k') if k in metrics)
-        print(f"step {step}: FID {metrics['fid']:.2f}, KID {metrics['kid']:.4f}{extra}", flush=True)
+        print(f"step {step}: FID {metrics['fid']:.2f}, KID {metrics['kid']:.4f}", flush=True)
 
     classes = torch.arange(10, device=device)
     groups = len(classes) * c.groups_per_class
