@@ -100,3 +100,8 @@ class Generator(nn.Module):
         shift, scale = self.ada(F.silu(cond)).unsqueeze(1).chunk(2, dim=-1)
         x = self.out(_modulate(self.norm(x), shift, scale))
         return x.view(b, g, g, c, p, p).permute(0, 3, 1, 4, 2, 5).reshape(b, c, g * p, g * p)
+
+
+def build_generator(args, checkpointing=False):
+    # args: the 'generator' dict stored in every checkpoint
+    return Generator(**args, checkpointing=checkpointing)
