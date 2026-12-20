@@ -245,6 +245,8 @@ Evaluation and analysis:
   StyleGAN2-ADA and DDPM samples with the same protocol.
 - `python vdrift.py --run runs/NAME --data-root data --out vdrift.jsonl --per-class 128 --repeats 4` measures the
   drift magnitude of the saved EMA weights (Fig. 6).
+- `python report_figures_ms2.py --runs runs --vdrift vdrift.jsonl --stylegan stylegan2.npz --ddpm ddpm.npz --out figures`
+  draws Fig. 1 to 8 of the report from complete runs (one directory per run, names in the script).
 
 All metrics use torchvision's Inception-v3. The FID is therefore not directly comparable to FID values computed
 with pytorch-fid or StyleGAN2-ADA.
